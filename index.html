@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Cube LAN Multiplayer</title>
+    <!-- Laddar PeerJS för nätverksstöd -->
+    <script src="https://unpkg.com"></script>
+    <style>
+        body {
+            margin: 0; padding: 0; overflow: hidden;
+            background: #121212; color: white; font-family: sans-serif;
+            touch-action: none;
+        }
+
+        /* Meny och HUD */
+        #menu {
+            position: absolute; top: 10px; left: 10px; z-index: 100;
+            background: rgba(0,0,0,0.8); padding: 15px; border-radius: 10px;
+            border: 1px solid #444; max-width: 250px;
+        }
+        input { width: 90%; padding: 8px; margin: 10px 0; border-radius: 5px; border: none; }
+        button { 
+            width: 100%; padding: 10px; background: #27ae60; color: white; 
+            border: none; border-radius: 5px; cursor: pointer; font-weight: bold;
+        }
+        #status { font-size: 12px; color: #ffcc00; margin-top: 5px; }
+
+        /* Spelare */
+        .player {
+            position: absolute; width: 50px; height: 50px;
+            border-radius: 10px; display: flex; align-items: center;
+            justify-content: center; font-weight: bold; transition: transform 0.05s linear;
+        }
+        #p1 { background: #3498db; box-shadow: 0 0 20px #3498db; }
+        #p2 { background: #e74c3c; box-shadow: 0 0 20px #e74c3c; }
+
+        /* Mobil Kontroll (Joystick) */
+        #joy-container {
+            position: absolute; bottom: 50px; left: 50px;
+            width: 120px; height: 120px; background: rgba(255,255,255,0.1);
+            border-radius: 50%; display: none; touch-action: none;
+        }
+        #joy-stick {
+            position: absolute; top: 35px; left: 35px;
+            width: 50px; height: 50px; background: rgba(255,255,255,0.5);
+            border-radius: 50%;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="menu">
+        <div id="my-id">Ditt ID: <span style="color:#3498db">Laddar...</span></div>
+        <input type="text" id="peer-id-input" placeholder="Klistra in kompisens ID">
+        <button onclick="connect()">ANSLUT LAN</button>
+        <div id="status">Status: Väntar på anslutning...</div>
+    </div>
+
+    <!-- Mobil joystick -->
+    <div id="joy-container"><div id="joy-stick"></div></div>
+
+    <div id="p1" class="player">P1</div>
+    <div id="p2" class="player">P2</div>
+
+    <script>
+        const p1El = document.getElementById("p1");
+        const p2El = document.getElementById("p2");
+        const statusEl = document.getElementById("status");
+        
+        let peer = new Peer();
+        let conn;
+        let isHost = false;
+        const speed = 7;
+
+        let p1 = { x: 100, y: 200 };
+        let p2 = { x: 400, y: 200 };
+        let inputDir = { x: 0, y: 0 };
+
+        // --- NÄTVERK: Skapa ID och hantera anslutning ---
+        peer.on('open', id => {
+            document.getElementById("my-id").innerHTML = `Ditt ID: <b style="color:#3498db">${id}</b>`;
+        });
+
+        // Om någon annan ansluter till DIG (Du blir P1)
+        peer.on('connection', c => {
+            conn = c;
+            isHost = true;
+            setupNetwork();
+        });
+
+        // Om DU ansluter till någon annan (Du blir P2)
+        function connect() {
+            const id = document.getElementById("peer-id-input").value;
+            conn = peer.connect(id);
+            isHost = false;
+            setupNetwork();
+        }
+
+        function setupNetwork() {
+            conn.on('open', () => {
+                statusEl.innerText = "Status: ANSLUTEN!";
+                statusEl.style.color = "#2ecc71";
+                
+                // Skicka data 60 gånger per sekund
+                setInterval(() => {
+                    if (isHost) conn.send({ type: 'pos', data: p1 });
+                    else conn.send({ type: 'pos', data: p2 });
+                }, 16);
+            });
+
+            conn.on('data', payload => {
+                if (payload.type === 'pos') {
+                    if (isHost) p2 = payload.data;
+                    else p1 = payload.data;
+                }
+            });
+        }
+
+        // --- KONTROLLER: Tangentbord ---
+        const keys = {};
+        window.addEventListener("keydown", e => keys[e.key.toLowerCase()] = true);
+        window.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+
+        // --- KONTROLLER: Mobil Joystick ---
+        const joyContainer = document.getElementById("joy-container");
+        const joyStick = document.getElementById("joy-stick");
+        if ('ontouchstart' in window) joyContainer.style.display = "block";
+
+        joyContainer.addEventListener("touchmove", e => {
+            const touch = e.touches[0];
+            const rect = joyContainer.getBoundingClientRect();
+            const centerX = rect.left + 60;
+            const centerY = rect.top + 60;
+            
+            let dx = touch.clientX - centerX;
+            let dy = touch.clientY - centerY;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            const max = 40;
+
+            if (dist > max) { dx *= max/dist; dy *= max/dist; }
+            
+            joyStick.style.transform = `translate(${dx}px, ${dy}px)`;
+            inputDir.x = dx / max;
+            inputDir.y = dy / max;
+        });
+
+        joyContainer.addEventListener("touchend", () => {
+            joyStick.style.transform = `translate(0px, 0px)`;
+            inputDir = { x: 0, y: 0 };
+        });
+
+        // --- SPEL-LOOP ---
+        function update() {
+            // Beräkna lokal rörelse
+            let moveX = 0; let moveY = 0;
+            if (keys["w"]) moveY = -1; if (keys["s"]) moveY = 1;
+            if (keys["a"]) moveX = -1; if (keys["d"]) moveX = 1;
+            
+            // Kombinera med mobil-input
+            if (inputDir.x !== 0 || inputDir.y !== 0) {
+                moveX = inputDir.x; moveY = inputDir.y;
+            }
+
+            // Uppdatera rätt karaktär
+            if (isHost) {
+                p1.x += moveX * speed; p1.y += moveY * speed;
+            } else if (conn) {
+                p2.x += moveX * speed; p2.y += moveY * speed;
+            }
+
+            // Rita ut gubbarna
+            p1El.style.left = p1.x + "px"; p1El.style.top = p1.y + "px";
+            p2El.style.left = p2.x + "px"; p2El.style.top = p2.y + "px";
+
+            requestAnimationFrame(update);
+        }
+        update();
+    </script>
+</body>
+</html>
